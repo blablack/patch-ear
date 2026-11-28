@@ -74,6 +74,22 @@ def prune(conn: sqlite3.Connection, source: str, keep_ids: set[str]) -> int:
     return len(stale)
 
 
+DERIVED_TABLES = ("embeddings", "moods", "descriptors")  # one row per patches.id, written by embed / moods / descriptors
+
+
+def drop_orphans(conn: sqlite3.Connection) -> dict[str, int]:
+    """Delete derived rows whose sound is no longer in `patches` (re-filed or removed). Listening notes live in notes.db
+    and are never touched here. Returns {table: rows deleted} for tables that had any."""
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    out = {}
+    for t in DERIVED_TABLES:
+        if t in have:
+            n = conn.execute(f"DELETE FROM {t} WHERE id NOT IN (SELECT id FROM patches)").rowcount
+            if n:
+                out[t] = n
+    return out
+
+
 def _label(p: dict, f: dict, tags: list[str] | None = None) -> list[str]:
     """Words for a patch. Percentile-based where the notion is relative (grit, weight), absolute thresholds elsewhere."""
     tags = tags or []

@@ -73,6 +73,13 @@ def search_patches(category: str | None = None, tag: str | None = None, library:
       Weak: mood_relaxed (it rises with aggressive loops too; use low intensity for calm instead).
       Not informative here (near 0 or near 1 for almost everything): mood_sad, mood_danceable, mood_electronic, mood_instrumental,
       mood_acoustic, mood_tonal, and timbre_reverb (only 0 or 1). Whole-kit rows (category Drum) have no timbre scores: use the role rows.
+    REGISTER (raw values, usable in sort_by and filters; only for presets measured at several notes: multisamples and plugin
+    presets, measured at the reference note and an octave either side; other sounds have none and sort last):
+      bright_tracking: octaves the brightness rises per octave played. About 1 = the tone follows the pitch; about 0 = the same
+      brightness everywhere, so it gets relatively darker up high (a fixed filter); above 1 = it opens up as you play higher.
+      register_level_db: level change per octave played, in dB (negative = the top is quieter or thinner than the bottom).
+      sampled_range_st: semitones between a multisample's lowest and highest sample (plugins play any key: none).
+      E.g. a bass that stays full up high: filters {"register_level_db": [-3, null]}. Not ear-validated yet.
     Results show intensity_pct, arousal, valence and timbre.
     Results come from measurements, not preset names. The user's ears make the final call."""
     rows = catalogue.load_ranked(_conn(), category)
@@ -112,7 +119,7 @@ def compare_patches(patch_ids: list[str]) -> dict:
         "patches": [{"id": r["id"], "name": r["name"], "library": r.get("library", ""), "category": r["category"],
                      "labels": r["labels"], "n_samples": r.get("n_samples", 1)} for r in rows],
         "same_category": len({r["category"] for r in rows}) == 1,
-        "values": {k: [round(query._value(r, k), 3) for r in rows] for k in keys},
+        "values": {k: [None if (v := query._value(r, k)) is None else round(v, 3) for r in rows] for k in keys},  # None: not measured for that sound
     }
 
 
@@ -214,9 +221,9 @@ def _with_scores(conn, hits: list[tuple[str, float]]) -> list[dict]:
 @mcp.tool()
 def sounds_like(patch_id: str, n: int = 10, category: str | None = None) -> list[dict]:
     """Patches that SOUND closest to the given one, by a learned audio embedding (CLAP) rather than by the hand-built
-    measurements: good for overall timbre, genre and feel ("something like this but in another library"). Works for every
-    embedded category (Bass and Drum so far; check what is embedded by trying it with `category`).
-    similar_to compares the measured features instead. Only presets that have been embedded are searched; similarity is cosine (1 = identical)."""
+    measurements: good for overall timbre, genre and feel ("something like this but in another library"). Every sound in the
+    catalogue is embedded once `embed` has run after its analysis; `category` limits the search.
+    similar_to compares the measured features instead. Similarity is cosine (1 = identical)."""
     from . import embed
 
     conn = _conn()
@@ -233,6 +240,44 @@ def search_by_description(text: str, category: str | None = None, n: int = 10) -
 
     conn = _conn()
     return _with_scores(conn, embed.search(conn, text, category, n))
+
+
+def _phrases(x: str | list[str] | None) -> list[str]:
+    return [] if not x else [x] if isinstance(x, str) else [p for p in x if p.strip()]
+
+
+@mcp.tool()
+def score_prompt(positive: str | list[str], negative: str | list[str] | None = None, category: str | None = None,
+                 n: int = 10, descending: bool = True) -> list[dict]:
+    """Rank sounds along a CONTRAST of descriptions: closeness to `positive` minus closeness to `negative`, by the CLAP
+    audio-text embedding. Much steadier than search_by_description's single phrase, because what both sides share ("a bass")
+    cancels out and only the asked-for difference is left. Use it for axes the hand-built measurements don't have:
+    positive "an acoustic drum kit played by a drummer", negative "a drum machine"; positive ["a warm analog pad", "a soft vintage
+    pad"], negative ["a cold digital pad", "a harsh modern pad"]. Phrase both sides the same way, differing only in the quality.
+    Several phrases per side are averaged (steadier than one). Without `negative` it is a plain description search.
+    Returns contrast_score (only meaningful relative to other sounds in the same call) and contrast_pct (0-100 among the sounds
+    scored, i.e. within `category` if given). descending=False gives the negative end. A zero-shot proposal: checked against
+    listening only on bass grit (Spearman +0.77 on 12 verdicts); the user's ears decide. First call loads the text model (several
+    seconds) and needs the `clap` extra."""
+    from . import embed
+
+    conn = _conn()
+    hits = embed.contrast(conn, _phrases(positive), _phrases(negative), category, n, descending)
+    by_id = {r["id"]: r for r in catalogue.load_ranked(conn, category)}
+    return [query.summarize(by_id[i]) | {"contrast_score": round(s, 4), "contrast_pct": round(p)} for i, s, p in hits if i in by_id]
+
+
+@mcp.tool()
+def sounds_like_file(path: str, n: int = 10, category: str | None = None) -> list[dict]:
+    """Catalogue sounds closest to an audio FILE that is not in the catalogue: a reference clip the user gives (an excerpt of a
+    track they like, a recording, a bounce from their DAW), as an absolute path on this computer (wav/flac/mp3/ogg; the first 10 s
+    are used). Same CLAP embedding as sounds_like; `category` limits the search. Loads the audio model on first call (several seconds)."""
+    from pathlib import Path
+
+    from . import embed
+
+    conn = _conn()
+    return _with_scores(conn, embed.like_file(conn, Path(path).expanduser(), n, category))
 
 
 def main() -> None:

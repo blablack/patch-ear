@@ -62,14 +62,15 @@ def _vec(out) -> "np.ndarray":
     return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
 
-def embed_audio(paths: list[Path]) -> np.ndarray:
+def embed_audio(paths: list[Path], origins: bool = True) -> np.ndarray:
+    """origins=True: catalogue paths (NAS files, zip members), each read through the shared cache. False: plain local files
+    (a reference clip of the user's), read in place."""
     import librosa
 
     model, proc, torch = _load()
     from . import origin
 
-    # paths are catalogue paths (origins: NAS files, zip members); read each through the shared cache
-    waves = [librosa.load(str(origin.local(p)), sr=SR, mono=True, duration=SECONDS)[0] for p in paths]
+    waves = [librosa.load(str(origin.local(p) if origins else p), sr=SR, mono=True, duration=SECONDS)[0] for p in paths]
     try:
         inputs = proc(audio=waves, sampling_rate=SR, return_tensors="pt")
     except TypeError:  # older transformers call it `audios`
@@ -131,6 +132,50 @@ def search(conn: sqlite3.Connection, text: str, category: str | None = None, n: 
     if not ids:
         return []
     sims = mat @ embed_text([text])[0]
+    return [(ids[i], float(sims[i])) for i in np.argsort(-sims)[:n]]
+
+
+def _prompt_vec(texts: list[str]) -> np.ndarray:
+    """One direction for a SET of phrases: the normalised mean of their text vectors (a set is steadier than one phrase)."""
+    v = embed_text(texts).mean(axis=0)
+    return v / max(float(np.linalg.norm(v)), 1e-9)
+
+
+def contrast_scores(conn: sqlite3.Connection, positive: list[str], negative: list[str] | None = None,
+                    category: str | None = None) -> tuple[list[str], np.ndarray]:
+    """(ids, score) for every embedded sound: similarity to the positive phrases minus similarity to the negative ones.
+    A contrast cancels what both sides share ("a bass sound"), so it tracks the difference asked about; in the spike,
+    "distorted gritty bass" minus "clean smooth bass" followed listening verdicts at Spearman +0.77, single phrases at +0.2..+0.3."""
+    if not positive:
+        raise ValueError("give at least one positive phrase")
+    ids, mat = load(conn, category)
+    if not ids:
+        return [], np.zeros(0, "float32")
+    score = mat @ _prompt_vec(positive)
+    if negative:
+        score = score - mat @ _prompt_vec(negative)
+    return ids, score
+
+
+def contrast(conn: sqlite3.Connection, positive: list[str], negative: list[str] | None = None, category: str | None = None,
+             n: int = 10, descending: bool = True) -> list[tuple[str, float, float]]:
+    """Top n as (id, score, percentile 0-100 among the sounds scored)."""
+    ids, score = contrast_scores(conn, positive, negative, category)
+    if not ids:
+        return []
+    pct = score.argsort().argsort() / max(len(ids) - 1, 1) * 100
+    order = np.argsort(-score if descending else score)[:n]
+    return [(ids[i], float(score[i]), float(pct[i])) for i in order]
+
+
+def like_file(conn: sqlite3.Connection, path: Path, n: int = 10, category: str | None = None) -> list[tuple[str, float]]:
+    """Catalogue sounds closest to an audio file that is not in the catalogue (a reference clip: a track excerpt, a recording)."""
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"no such file: {path}")
+    ids, mat = load(conn, category)
+    if not ids:
+        return []
+    sims = mat @ embed_audio([Path(path)], origins=False)[0]
     return [(ids[i], float(sims[i])) for i in np.argsort(-sims)[:n]]
 
 

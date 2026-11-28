@@ -78,7 +78,7 @@ The owner keeps their `patch-ear.toml` (library paths and choices), `plugins.txt
   workers, `--category`, `--limit`, `--force`; models live in data/essentia-models). Timbre only on the first 8 s and not on whole-kit (Drum) rows; processing
   order is by category priority. Query names: arousal, valence, mood_<x>, timbre_<x> (usable in sort_by/filters). Mood models were trained on music, so on
   single drum hits they saturate (every kick "sad", "electronic"): rank within a category. NOT ear-validated. The sidecar needs numpy-2 and
-  librosa>=0.10 shims for timbral_models (see the file). Rerun `just descriptors` after new sounds are analysed.
+  librosa>=0.10 shims for timbral_models (see the file). Rerun `just descriptors` after new sounds are analysed. Every `analyze` ends by deleting embeddings/moods/descriptors rows whose sound left `patches` (re-filed or removed source: `catalogue.drop_orphans`); listening notes are in notes.db and never touched.
 - MCP `compare_patches(ids)`: side-by-side measurements for 2-8 patches.
 - `press` type (press.py; needs `uv sync --extra press`) is for what only patch-press can read (CLAP/VST3 plugin presets rendered one note, Kontakt/SFZ/Bitwig maps): it walks a patch-press Configs tree
   (`<root>/<library>/<subfolders>/<preset>.yaml`; prepare-sd-cards/output/Configs); the first folder is the `library`, id =
@@ -125,8 +125,12 @@ The owner keeps their `patch-ear.toml` (library paths and choices), `plugins.txt
 ## Status / not built yet
 - Only WAV types are analysable (`SourceType.analyzable`). Plugin (CLAP/VST3) presets should be rendered via patch-press adapters
   (patch-render) at a fixed reference note, then fed through `features.extract` — not implemented.
-- multisample/filename types measure up to THREE samples per preset (`_pick_notes`: the reference note, an octave below and above; features are
-  the mean, the audition is the reference sample; `representative`=3). Matched on the key SENT, not the sounding pitch (a patch with oscillators
+- Presets are measured at up to THREE notes (#5): multisample/filename via `_pick_notes` (the reference note, an octave below and above),
+  `press` maps via `items.pick_register`, plugin presets rendered at the octave-corrected reference key and an octave either side (keys 24-108;
+  the reference render comes first and stays a cache hit for the build). Features are the MEDIAN per dimension (`features.combine_notes`; kits
+  keep the mean over their hits), the audition is the reference sample; `representative`=3. Register dimensions (`features.REGISTER`, stored
+  only for multi-note presets, filterable/sortable, not ranked or used by `similar_to`): `bright_tracking` (octaves the centroid rises per
+  octave played), `register_level_db` (dB per octave), `sampled_range_st` (multisamples only). NOT ear-validated. Matched on the key SENT, not the sounding pitch (a patch with oscillators
   an octave up really is thin at that key): the leading MIDI number in the name if it agrees with the note (`57_Bass_A2` -> 57), else the note
   name with C4=60. A MIDI number before a note anywhere in the name also counts (`_MIDI_ANYWHERE`: `048_c2`, TAL's `-045--a1`; not `SH101_E6`). Libraries with only a note name may use the other octave convention (C3=60): then their notes are an octave off (no
   per-source offset yet). Still a heuristic, not a patch-level measure.
@@ -156,8 +160,12 @@ The owner keeps their `patch-ear.toml` (library paths and choices), `plugins.txt
 - EMBEDDINGS (experimental, `embed.py`, `uv sync --extra clap`; CPU torch index in pyproject): LAION-CLAP vectors of each preset's audition file in the
   `embeddings` table. CLI: `embed [category]`, `text "phrase" [category]`, `probe [category]`. On Bass (n=276) the zero-shot text axes track
   weight +0.60, decay +0.61, grit +0.42, inharmonic +0.22, roughness +0.12: use features for narrow validated properties, embeddings for broad
-  character. MCP tools: `sounds_like(patch_id)` (stored vectors, numpy only, instant) and `search_by_description(text)` (loads the CLAP text model on
-  first call, several seconds; errors clearly if the extra is missing). Only embedded presets are searched (only Bass so far).
+  character. MCP tools: `sounds_like(patch_id)` (stored vectors, numpy only, instant), `search_by_description(text)` (loads the CLAP text model on
+  first call, several seconds; errors clearly if the extra is missing), `score_prompt(positive, negative)` (#4: closeness to the positive phrases
+  minus the negative ones, each side averaged; CLI `contrast --pos .. --neg ..`) and `sounds_like_file(path)` (embeds a reference clip that is
+  not in the catalogue). Contrast vs single phrase on all 696 basses: grit Spearman +0.50 vs +0.07. "an acoustic drum kit played by a drummer
+  in a room" vs "an electronic drum machine" on whole-kit rows puts every acoustic session kit above the 80th percentile and synthetic machines
+  (SDS, Jupiter, modular) at the bottom. The whole catalogue is embedded.
 - Feature definitions (grit, weight) were checked only on Bass, at the extremes. Validate on patches the user knows
   before trusting rankings (see memory: verify before "confirmed").
 - No automated tests (like the sibling repos); smoke check by analyzing a few known files.

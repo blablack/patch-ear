@@ -30,6 +30,13 @@ FEATURES = [
     "side_mid_db",
 ]
 EXTRA = ["f0_hz"]  # stored and filterable, but not ranked or used for similarity (a pitch is not a character)
+# Register (#5): how a preset changes across the keyboard. Only for presets measured at several notes (multisamples, plugin
+# renders), so they are stored and filterable but, like EXTRA, not ranked or used for similarity (single-sample sounds have none).
+#   bright_tracking    octaves the brightness (centroid) rises per octave played: ~1 follows the pitch, ~0 the same brightness
+#                      everywhere (a fixed filter: darker relative to the note up high), >1 opens up as you play higher
+#   register_level_db  level change per octave played (dB): negative = the top is quieter / thinner than the bottom
+#   sampled_range_st   semitones between the lowest and highest sample of a multisample (plugins: none, any key plays)
+REGISTER = ["bright_tracking", "register_level_db", "sampled_range_st"]
 
 
 def _db(x: float) -> float:
@@ -215,3 +222,18 @@ def measured_midi(chans: np.ndarray, sr: int) -> float | None:
         return None
     f0 = float(np.median(librosa.yin(seg, fmin=24, fmax=2000, sr=sr, frame_length=8192)))
     return 69 + 12 * np.log2(f0 / 440.0) if f0 > 0 else None
+
+
+def combine_notes(by_note: list[tuple[float, dict[str, float]]]) -> dict[str, float]:
+    """One preset measured at several notes ((key sent, features) pairs): the character is the MEDIAN per dimension (one odd
+    note can't skew it; with two notes it is their mean), plus the register dimensions from the lowest and highest note."""
+    out = {k: float(np.median([f[k] for _, f in by_note])) for k in FEATURES + EXTRA}
+    if len(by_note) < 2:
+        return out
+    (lo_note, lo), (hi_note, hi) = min(by_note, key=lambda t: t[0]), max(by_note, key=lambda t: t[0])
+    octaves = (hi_note - lo_note) / 12
+    if octaves > 0:
+        out["register_level_db"] = (hi["rms_db"] - lo["rms_db"]) / octaves
+        if lo["centroid_hz"] > 0 and hi["centroid_hz"] > 0:
+            out["bright_tracking"] = float(np.log2(hi["centroid_hz"] / lo["centroid_hz"]) / octaves)
+    return out

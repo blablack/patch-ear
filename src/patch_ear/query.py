@@ -5,20 +5,21 @@ from __future__ import annotations
 import numpy as np
 
 from .descriptors import NAMES as TRAINED
-from .features import EXTRA, FEATURES
+from .features import EXTRA, FEATURES, REGISTER
 
-SORTABLE = FEATURES + EXTRA + ["grit", "weight", "intensity"] + TRAINED
+SORTABLE = FEATURES + EXTRA + REGISTER + ["grit", "weight", "intensity"] + TRAINED
 
 
 def _value(row: dict, key: str) -> float | None:
-    """Raw value of a measurement; None when this sound has none (the trained scores exist only for sounds the sidecar has scored)."""
+    """Raw value of a measurement; None when this sound has none (trained scores: only sounds the sidecar has scored; register
+    dimensions: only presets measured at several notes)."""
     if key in ("grit", "weight"):
         return row["pct"][key]
     if key == "intensity":
         return row["pct"].get("intensity")
     if key in TRAINED:
         return row.get("trained", {}).get(key)
-    return row["features"][key]
+    return row["features"].get(key)
 
 
 def summarize(row: dict, full: bool = False) -> dict:
@@ -42,7 +43,7 @@ def summarize(row: dict, full: bool = False) -> dict:
         out["trained_percentiles_in_category"] = {k: round(v) for k, v in row.get("trained_pct", {}).items()}
         out["path"] = row["path"]
         out["n_samples"] = row.get("n_samples", 1)
-        out["measured_as"] = {3: "average of 3 notes (an octave below, at, and above the reference note)", 2: "average of its samples", 1: "one sample of several"}.get(row["representative"], "its only sample")
+        out["measured_as"] = {3: "median of up to 3 notes (the reference note, an octave below and above)", 2: "average of its samples", 1: "one sample of several"}.get(row["representative"], "its only sample")
         out["features"] = {k: round(v, 4) for k, v in row["features"].items()}
         out["percentiles_in_category"] = {k: round(v) for k, v in row["pct"].items()}
     return out

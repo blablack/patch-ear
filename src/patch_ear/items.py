@@ -37,6 +37,7 @@ class Item:
     capture: Callable[[float], Measured] | None = None  # for presets that need work to get audio (render, mapping)
     sig_files: list[Path] = field(default_factory=list)  # what to stat for change detection when there is no `files`
     library: str = ""  # the library the preset comes from (the folder under the Configs root); empty = the source's name
+    range_st: float | None = None  # semitones from the lowest to the highest sample of a multisample (features' sampled_range_st)
 
 
 def spread(files: list, n: int = MAX_AVERAGED) -> list:
@@ -49,6 +50,19 @@ def pick_category(tags: list[str], fallback: str) -> str:
     """'Synth' is the generic tag; prefer a more specific one when the patch has several."""
     specific = [t for t in tags if t != "Synth"]
     return specific[0] if specific else (tags[0] if tags else fallback)
+
+
+def pick_register(cands: list[tuple[int, T]], ref_midi: int, probe: Callable[[T], float | None]) -> list[tuple[int, T]]:
+    """Up to three (key, candidate) pairs: the one at the reference pitch first (pick_at_pitch: labels corrected by a measured
+    whole-octave offset; it stays the audition), then the nearest an octave below and above it. Duplicates are dropped."""
+    ref = pick_at_pitch(cands, ref_midi, probe)
+    key = next(k for k, c in cands if c is ref)
+    out = [(key, ref)]
+    for target in (key - 12, key + 12):
+        k, c = min(cands, key=lambda kc: abs(kc[0] - target))
+        if all(c is not x for _, x in out):
+            out.append((k, c))
+    return out
 
 
 def pick_at_pitch(cands: list[tuple[int, T]], ref_midi: int, probe: Callable[[T], float | None]) -> T:

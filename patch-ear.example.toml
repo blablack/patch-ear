@@ -24,7 +24,7 @@ name = "essence-bass"
 type = "filename"       # <patch>-<midi>_<note>.wav in one folder
 path = "/path/to/Bass Oneshots/Samples"
 category = "bass"       # percentiles are ranked within a category
-ref_midi = 36           # multisample/filename: sample nearest this note represents the preset
+ref_midi = 36           # multisample/filename/press: measured at this note and an octave either side (the median); this note is the audition
 
 # [[source]]
 # name = "diva-bass"
