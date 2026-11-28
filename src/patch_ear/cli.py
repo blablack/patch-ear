@@ -65,6 +65,13 @@ def main() -> None:
     t.add_argument("category", nargs="?", default=None)
     t.add_argument("--limit", type=int, default=10)
 
+    c = sub.add_parser("contrast", help="(experimental) rank embedded sounds by closeness to --pos phrases minus --neg phrases")
+    c.add_argument("--pos", action="append", required=True, help="a positive phrase (repeat for several)")
+    c.add_argument("--neg", action="append", default=[], help="a negative phrase (repeat for several)")
+    c.add_argument("category", nargs="?", default=None)
+    c.add_argument("--limit", type=int, default=10)
+    c.add_argument("--asc", action="store_true", help="show the negative end")
+
     pr = sub.add_parser("probe", help="(experimental) how well do CLAP text axes track the validated features?")
     pr.add_argument("category", nargs="?", default=None)
 
@@ -102,7 +109,7 @@ def main() -> None:
         from . import mood
 
         mood.compute(catalogue.connect(cfg.catalogue))
-    elif args.cmd in ("embed", "text", "probe"):
+    elif args.cmd in ("embed", "text", "probe", "contrast"):
         from . import embed
 
         if args.cmd == "embed":
@@ -112,6 +119,11 @@ def main() -> None:
             names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM patches")}
             for i, sim in embed.search(conn, args.phrase, args.category, args.limit):
                 print(f"{sim:.3f}  {names.get(i, i)}  [{i}]")
+        elif args.cmd == "contrast":
+            conn = catalogue.connect(cfg.catalogue, readonly=True)
+            names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM patches")}
+            for i, score, pct in embed.contrast(conn, args.pos, args.neg, args.category, args.limit, not args.asc):
+                print(f"{score:+.4f}  {pct:5.1f}%  {names.get(i, i)}  [{i}]")
         else:
             for r in embed.probe(catalogue.connect(cfg.catalogue, readonly=True), args.category):
                 print(f"{r['feature']:<17} spearman {r['spearman']:+.2f} (n={r['n']})   '{r['positive']}'  vs  '{r['negative']}'")

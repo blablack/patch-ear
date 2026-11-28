@@ -21,7 +21,7 @@ import soundfile as sf
 
 from . import catalogue, origin
 from .config import Config, SourceConfig
-from .features import EXTRA, FEATURES, extract, load, measured_midi
+from .features import EXTRA, FEATURES, combine_notes, extract, load, measured_midi
 from .items import AVERAGE, NOTES, REPRESENTATIVE, SINGLE, Item, Measured, spread
 
 Event = Callable[..., None]
@@ -80,6 +80,12 @@ def _pick_notes(files: list[Path], ref_midi: int) -> tuple[list[Path], int]:
         if near and (p := min(near)[2]) not in picks:
             picks.append(p)
     return (picks, NOTES) if len(picks) > 1 else ([picks[0] if picks else files[len(files) // 2]], REPRESENTATIVE)
+
+
+def _note_span(files: list[Path]) -> float | None:
+    """Semitones from the lowest to the highest note named in a multisample's files (None if fewer than two are named)."""
+    notes = [m for p in files if (m := _note_midi(p.stem)) is not None]
+    return float(max(notes) - min(notes)) if len(notes) > 1 else None
 
 
 def _common_prefix_len(names: list[str]) -> int:
@@ -186,11 +192,12 @@ def _library_items(src: SourceConfig) -> list[Item]:
                 cut = _common_prefix_len(list(groups))
                 for base, g in sorted(groups.items()):
                     picks, mode = _pick_notes(g, src.ref_midi)
-                    out.append(Item(f"{src.name}:{rel / base}", base[cut:] or base, picks, mode, len(g), category=cat, tags=["type:instrument"]))
+                    out.append(Item(f"{src.name}:{rel / base}", base[cut:] or base, picks, mode, len(g), category=cat, tags=["type:instrument"],
+                                    range_st=_note_span(g)))
             else:
                 picks, mode = _pick_notes(files, src.ref_midi)
                 out.append(Item(f"{src.name}:{rel}", f.name if str(rel) != "." else root.name, picks, mode, len(files),
-                                category=cat, tags=["type:instrument"]))
+                                category=cat, tags=["type:instrument"], range_st=_note_span(files)))
         else:
             for p in files:
                 out.append(Item(f"{src.name}:{p.relative_to(root)}", p.stem, [p], category=_guess_category(rel.parts, fallback), tags=["type:oneshot"]))
@@ -325,7 +332,8 @@ def items_for(src: SourceConfig) -> list[Item]:
         for (folder, base), files in sorted(groups.items()):
             picks, mode = _pick_notes(files, src.ref_midi)
             out.append(Item(f"{src.name}:{rel(folder) / base}", base[cut:] or base, picks, mode, len(files),
-                            category=src.category if src.category != "auto" else _guess_category(rel(folder).parts, "Synth")))
+                            category=src.category if src.category != "auto" else _guess_category(rel(folder).parts, "Synth"),
+                            range_st=_note_span(files)))
         return out
 
     # multisample: one folder (that directly holds WAVs) = one preset
@@ -336,7 +344,8 @@ def items_for(src: SourceConfig) -> list[Item]:
     for f, files in sorted(folders.items()):
         picks, mode = _pick_notes(files, src.ref_midi)
         out.append(Item(f"{src.name}:{rel(f)}", f.name if str(rel(f)) != "." else root.name, picks, mode, len(files),
-                        category=src.category if src.category != "auto" else _guess_category(rel(f).parts, "Synth")))
+                        category=src.category if src.category != "auto" else _guess_category(rel(f).parts, "Synth"),
+                        range_st=_note_span(files)))
     return out
 
 
@@ -357,19 +366,22 @@ def skip_reason(src: SourceConfig) -> str | None:
     return origin.source_missing(src)
 
 
-def measure(files: list[Path], max_seconds: float) -> dict[str, float]:
-    """Features of one origin file, or the mean over several (kits), each read through the cache (origin.local).
-    Files that fail to load are skipped if others succeed."""
+def measure(files: list[Path], max_seconds: float, notes: list[int | None] | None = None) -> dict[str, float]:
+    """Features of one origin file, or of several, each read through the cache (origin.local). Several hits of a kit: the
+    mean. Several notes of one preset (`notes` = the key of each file): the median plus the register dimensions
+    (features.combine_notes). Files that fail to load are skipped if others succeed."""
     results, last_err = [], None
-    for f in files:
+    for i, f in enumerate(files):
         try:
             chans, sr, dur = load(origin.local(f), max_seconds)
-            results.append(extract(chans, sr, dur))
+            results.append((notes[i] if notes else None, extract(chans, sr, dur)))
         except Exception as e:
             last_err = e
     if not results:
         raise last_err or ValueError("no audio")
-    return {k: float(np.mean([r[k] for r in results])) for k in FEATURES + EXTRA}
+    if notes and all(n is not None for n, _ in results):
+        return combine_notes(results)
+    return {k: float(np.mean([r[k] for _, r in results])) for k in FEATURES + EXTRA}
 
 
 def _signature(item: Item) -> tuple[float, int, str]:
@@ -464,9 +476,12 @@ def analyze(cfg: Config, only: str | None = None, force: bool = False, on_event:
                     m = item.capture(cfg.max_seconds)
                     feats, path, mode, n_samples = m.features, _preview(cfg, item, m), m.mode, m.n_samples
                 else:
-                    feats, path, mode, n_samples = measure(item.files, cfg.max_seconds), (
+                    notes = [_note_midi(f.stem) for f in item.files] if item.mode == NOTES else None
+                    feats, path, mode, n_samples = measure(item.files, cfg.max_seconds, notes), (
                         _kit_preview(cfg, item, cfg.max_seconds) if item.mode == AVERAGE and len(item.files) > 1 else item.files[0]
                     ), item.mode, item.n_samples
+                    if item.range_st is not None:
+                        feats["sampled_range_st"] = item.range_st
             except Exception as e:  # one bad file must not stop the run
                 counts["failed"] += 1
                 emit("item", source=src.name, name=item.name, state="failed", message=f"{item.name}: {type(e).__name__}: {e}")
@@ -483,6 +498,11 @@ def analyze(cfg: Config, only: str | None = None, force: bool = False, on_event:
         removed = catalogue.prune(conn, src.name, all_ids)
         conn.commit()
         emit("source_end", source=src.name, removed=removed, **counts)
+    orphans = catalogue.drop_orphans(conn)
+    conn.commit()
+    if orphans:
+        emit("source_note", source="catalogue",
+             note="dropped measurements of sounds no longer catalogued: " + ", ".join(f"{t} {n}" for t, n in orphans.items()))
     conn.close()
     _trim_cache(emit)
     emit("finished")

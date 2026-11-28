@@ -20,14 +20,15 @@ import numpy as np
 import yaml
 
 from .config import SourceConfig
-from .features import extract, measured_midi
-from .items import AVERAGE, REPRESENTATIVE, SINGLE, Item, Measured, pick_category, pick_at_pitch, spread
+from .features import combine_notes, extract, measured_midi
+from .items import AVERAGE, NOTES, REPRESENTATIVE, SINGLE, Item, Measured, pick_category, pick_register, spread
 
 # A plugin note: held, then its tail; enough to measure decay and movement. Shared with the
 # build (patch_press.cache.reference), which renders the same note so these renders hit the cache.
 from patch_press.cache.reference import HOLD_S, TOTAL_S, VELOCITY as REF_VELOCITY
 PROBE_S = 3.0
 UNSUPPORTED = {"granular"}  # source types the adapters here cannot turn into audio
+KEY_RANGE = (24, 108)  # keys a plugin preset is rendered at (the octave-corrected reference, and an octave either side)
 
 _Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -142,10 +143,16 @@ def _sample_set(rc, ref_midi: int):
         if m is not None:
             diff = m - ref_midi
             octaves = round(diff / 12) * 12
-            if octaves and abs(diff - octaves) < 3 and 24 <= ref_midi - octaves <= 108:
+            if octaves and abs(diff - octaves) < 3 and KEY_RANGE[0] <= ref_midi - octaves <= KEY_RANGE[1]:
                 note = ref_midi - octaves
                 audio = render(note)
-        return SampleSet(name=name or "", category=Category.SYNTH, samples=[Sample(note=note, velocity=REF_VELOCITY, round_robin=1, audio=audio)])
+        # The register (#5): the same preset an octave below and above the (corrected) key. The reference render comes FIRST:
+        # it is the audition, and the note the build also renders (patch_press.cache.reference), so it stays a cache hit.
+        samples = [Sample(note=note, velocity=REF_VELOCITY, round_robin=1, audio=audio)]
+        for k in (note - 12, note + 12):
+            if KEY_RANGE[0] <= k <= KEY_RANGE[1]:
+                samples.append(Sample(note=k, velocity=REF_VELOCITY, round_robin=1, audio=render(k)))
+        return SampleSet(name=name or "", category=Category.SYNTH, samples=samples, source_metadata={"rendered": True})
     if isinstance(src, (BitwigSourceConfig, MappedSourceConfig)):
         adapter = BitwigAdapter(src) if isinstance(src, BitwigSourceConfig) else MappedAdapter(src)
         return adapter.capture(name=name, max_round_robins=1, note_step=1, keep_velocity_layers=False)
@@ -186,6 +193,15 @@ def capture(yml: Path, ref_midi: int, max_seconds: float) -> Measured:
     def probe(s) -> float | None:
         return measured_midi(_trim_lead(s.audio.data)[:, : int(PROBE_S * s.audio.sample_rate)], s.audio.sample_rate)
 
-    chosen = pick_at_pitch(cands, ref_midi, probe)
+    if sset.source_metadata.get("rendered"):  # a plugin render: the reference note first, then the register notes
+        picked = [(s.note, s) for s in samples]
+    else:
+        picked = pick_register(cands, ref_midi, probe)
+    chosen = picked[0][1]  # the audition: the note at the reference pitch
     chans, sr = _trim_lead(chosen.audio.data), chosen.audio.sample_rate
-    return Measured(_features(chosen.audio.data, sr, max_seconds), chans, sr, len(samples), REPRESENTATIVE if len(samples) > 1 else SINGLE)
+    if len(picked) == 1:
+        return Measured(_features(chosen.audio.data, sr, max_seconds), chans, sr, len(samples), REPRESENTATIVE if len(samples) > 1 else SINGLE)
+    feats = combine_notes([(k, _features(s.audio.data, s.audio.sample_rate, max_seconds)) for k, s in picked])
+    if not sset.source_metadata.get("rendered") and len(cands) > 1:
+        feats["sampled_range_st"] = float(cands[-1][0] - cands[0][0])  # a plugin plays any key: no sampled range
+    return Measured(feats, chans, sr, len(samples), NOTES)

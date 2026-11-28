@@ -277,7 +277,9 @@ def create_app(config_path: str | Path | None = None) -> Starlette:
         sort = q.get("sort", "grit")
         if sort not in query.SORTABLE:
             return err(f"unknown sort '{sort}'")
-        rows.sort(key=lambda r: query._value(r, sort), reverse=q.get("dir", "desc") == "desc")
+        desc = q.get("dir", "desc") == "desc"
+        missing = float("-inf") if desc else float("inf")  # sounds without this measurement (trained, register) go last
+        rows.sort(key=lambda r: missing if (v := query._value(r, sort)) is None else v, reverse=desc)
         limit = max(1, min(int(q.get("limit", 100)), 500))
         return JSONResponse({"total": len(rows), "rows": [query.summarize(r, full=True) for r in rows[:limit]]})
 
