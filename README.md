@@ -16,7 +16,7 @@ Needs [uv](https://docs.astral.sh/uv/) and [just](https://github.com/casey/just)
 
 ```sh
 uv sync --extra clap --extra press   # always pass both: `uv run --extra X` syncs the venv to exactly X
-just sidecar-setup                   # optional, one-time: the Python 3.12 env for the trained mood/timbre scores
+just sidecar-setup                   # optional, one-time: a separate env for the trained mood/timbre scores
 ```
 
 - `press`: reading patch-press configs (plugin presets rendered one note at a time, Kontakt/SFZ/Bitwig maps). Needs the

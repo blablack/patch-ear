@@ -1,6 +1,6 @@
 """Trained mood scores (Essentia) and perceptual timbre scores (AudioCommons timbral_models) for every catalogue sound.
 
-OFFLINE SIDECAR. Runs in its own Python 3.12 environment (essentia-tensorflow has no 3.14 wheels), NOT in the patch-ear
+OFFLINE SIDECAR. Runs in its own Python 3.14 environment (keeps essentia's TensorFlow apart from torch/CLAP), NOT in the patch-ear
 project environment: `just sidecar-setup` builds it, `just descriptors` runs it. It only READS patches.path (an origin, fetched through `patch-ear local`) from the catalogue
 and WRITES the `descriptors` table; the MCP server (3.14, read-only) just reads that table.
 
@@ -104,8 +104,8 @@ class Models:
 
 class Localizer:
     """A local file for each catalogue path. The catalogue holds ORIGINS (NAS files, members of zips on the NAS); the main
-    patch-ear environment fetches them through the shared patch-press cache (`patch-ear local`), which this Python 3.12
-    environment can't import. One long-lived process, one path per line each way."""
+    patch-ear environment fetches them through the shared patch-press cache (`patch-ear local`), which this separate
+    environment doesn't install. One long-lived process, one path per line each way."""
 
     def __init__(self) -> None:
         self.proc = subprocess.Popen(["uv", "run", "--extra", "clap", "--extra", "press", "patch-ear", "local"], cwd=Path(__file__).resolve().parent.parent,

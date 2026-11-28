@@ -1,6 +1,6 @@
 """Read side of the sidecar's `descriptors` table (trained mood scores + perceptual timbre scores). Read-only, no heavy imports.
 
-The sidecar (sidecar/descriptors.py, Python 3.12) writes the table; this module only flattens it for the query layer.
+The sidecar (sidecar/descriptors.py, its own environment) writes the table; this module only flattens it for the query layer.
 Names (all raw values): arousal / valence (1..9, MSD-MusiCNN emomusic head), mood_<x> probabilities 0..1 (Essentia Discogs-EffNet heads),
 timbre_<x> (AudioCommons timbral_models, ~0..100).
 """
