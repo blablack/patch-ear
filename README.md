@@ -38,7 +38,7 @@ A source declares its shape; patch-ear does not guess it:
 | `oneshots` | one file = one sound |
 | `loops` | one file = one loop |
 | `machine` | a drum machine's pre-made kits: one row per kit plus one per role (kick, snare, clap, hat, tom, cymbal) |
-| `kit`, `drumkit` | folders of hits measured as one kit |
+| `kit`, `drumkit` | folders of hits (`kit`: each subfolder is a kit; `drumkit`: each folder of hits is a kit): rows as for `machine`, measured on the loudest velocity layer of each instrument when the files are named `..._V<n>_RR<n>` |
 | `press` | a patch-press Configs tree: plugin presets, Kontakt/SFZ/Bitwig maps, wavetables |
 | `library` | a folder of mixed content, told apart per folder (does not filter anything; prefer the explicit types) |
 

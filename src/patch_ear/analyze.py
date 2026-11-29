@@ -209,11 +209,11 @@ def _library_items(src: SourceConfig) -> list[Item]:
 # Checked in this order against the lower-cased word tokens of the path (after the source root) and the file name.
 _ROLES: list[tuple[str, set[str]]] = [
     ("Kick", {"kick", "bd", "bassdrum", "bass", "kicks"}),
-    ("Snare", {"snare", "sd", "snares", "snaredrum"}),
+    ("Snare", {"snare", "sd", "snares", "snaredrum", "snr"}),
     ("Clap", {"clap", "claps", "handclap"}),
     ("Hat", {"hat", "hats", "hh", "ch", "oh", "hihat", "hihats"}),
-    ("Tom", {"tom", "toms"}),
-    ("Cymbal", {"cymbal", "crash", "ride", "china", "cymbals"}),
+    ("Tom", {"tom", "toms", "floor", "rack"}),  # Just Add Drums' Levee kits: FLOOR1, FLOOR2, RACK
+    ("Cymbal", {"cymbal", "crash", "ride", "china", "cymbals", "splash"}),
 ]
 
 def _role_of(rel: Path) -> str | None:
@@ -222,6 +222,47 @@ def _role_of(rel: Path) -> str | None:
     toks = [re.sub(r"[^a-z]+", "", stem.lower()), *(t for t in re.split(r"[^a-z]+", stem.lower()) if t)]  # "Bass Drum" -> "bassdrum"
     words = set(toks)
     return next((r for r, kw in _ROLES if words & kw), None)
+
+
+_TAKE = re.compile(r"^(?P<inst>.+?)_V(?P<v>\d+)_RR(?P<rr>\d+)$", re.IGNORECASE)
+
+
+def _strongest_takes(files: list[Path]) -> list[Path]:
+    """One hit per instrument for kits sampled in velocity layers and round robins (Just Add Drums: `..._SNARE_V05_RR2`): the
+    loudest layer, first round robin, so every kit is measured on like-for-like hits instead of a mix of soft and hard ones.
+    Files without that naming are kept as they are."""
+    best: dict[tuple[Path, str], tuple[int, int, Path]] = {}
+    rest = []
+    for f in files:
+        m = _TAKE.match(f.stem)
+        if not m:
+            rest.append(f)
+            continue
+        key, rank = (f.parent, m["inst"].upper()), (-int(m["v"]), int(m["rr"]))
+        if key not in best or rank < best[key][:2]:
+            best[key] = (*rank, f)
+    return sorted([f for *_, f in best.values()] + rest)
+
+
+def _kit_rows(kit_id: str, name: str, kit_dir: Path, files: list[Path], library: str, n_samples: int) -> list[Item]:
+    """A kit as catalogue rows: a whole-kit row (category Drum, averaged over its hits) plus one row per role present (Kick,
+    Snare, ...; category = role), so kits can be compared by their own kick, snare or hat. A kit with a single role (a pack of
+    kick variations) is one row in that role's category, under the kit's id."""
+    by_role: dict[str, list[Path]] = {}
+    for p in files:
+        r = _role_of(p.relative_to(kit_dir))
+        if r:
+            by_role.setdefault(r, []).append(p)
+    role_tags = lambda role: ["type:machine-role", f"role:{role.lower()}", "kit"]  # "machine-role": historical name, any kit
+    if len(by_role) == 1 and len(next(iter(by_role.values()))) == len(files):
+        role = next(iter(by_role))
+        return [Item(kit_id, name, spread(files), AVERAGE if len(files) > 1 else SINGLE, n_samples, category=role,
+                     tags=role_tags(role), library=library)]
+    out = [Item(kit_id, name, spread(files), AVERAGE, n_samples, category="Drum", tags=["type:kit"], library=library)]
+    for role, rf in sorted(by_role.items()):
+        out.append(Item(f"{kit_id}:{role}", f"{name} / {role}", spread(rf), AVERAGE if len(rf) > 1 else SINGLE, len(rf),
+                        category=role, tags=role_tags(role), library=library))
+    return out
 
 
 def _machine_items(src: SourceConfig) -> list[Item]:
@@ -242,16 +283,7 @@ def _machine_items(src: SourceConfig) -> list[Item]:
             name = " / ".join(rel_parts[-2:])
         else:
             name = f"{prefix} / {k.name}" if prefix and k != root else (k.name if k != root else root.name)
-        rel = k.relative_to(base)
-        out.append(Item(f"{src.name}:{rel}", name, spread(files), AVERAGE, len(files), category="Drum", tags=["type:kit"], library=machine))
-        by_role: dict[str, list[Path]] = {}
-        for p in files:
-            r = _role_of(p.relative_to(k))
-            if r:
-                by_role.setdefault(r, []).append(p)
-        for role, rf in sorted(by_role.items()):
-            out.append(Item(f"{src.name}:{rel}:{role}", f"{name} / {role}", spread(rf), AVERAGE if len(rf) > 1 else SINGLE, len(rf),
-                            category=role, tags=["type:machine-role", f"role:{role.lower()}", "kit"], library=machine))
+        out += _kit_rows(f"{src.name}:{k.relative_to(base)}", name, k, files, machine, len(files))
     return out
 
 
@@ -315,12 +347,16 @@ def items_for(src: SourceConfig) -> list[Item]:
 
     if src.type in ("drumkit", "kit"):
         # drumkit: a folder directly holding hits = one kit. kit: each first-level subfolder = one kit (hits nested inside).
+        # Same rows as a machine kit (whole kit + one per role), measured on the strongest take of each instrument.
         kits: dict[Path, list[Path]] = {}
         for p in wavs:
             key = p.parent if src.type == "drumkit" else (root / rel(p).parts[0] if len(rel(p).parts) > 1 else root)
             kits.setdefault(key, []).append(p)
-        return [Item(f"{src.name}:{rel(k)}", k.name if k != root else root.name, spread(files), AVERAGE, len(files))
-                for k, files in sorted(kits.items())]
+        out = []
+        for k, files in sorted(kits.items()):
+            out += _kit_rows(f"{src.name}:{rel(k)}", k.name if k != root else root.name, k, _strongest_takes(files),
+                             src.library or root.name, len(files))
+        return out
 
     if src.type == "filename":
         groups: dict[tuple[Path, str], list[Path]] = {}
@@ -425,7 +461,10 @@ def _kit_preview(cfg: Config, item: Item, max_seconds: float) -> Path:
         return item.files[0]
     d = cfg.catalogue.parent / "previews"
     d.mkdir(parents=True, exist_ok=True)
-    path = d / (hashlib.sha1(item.id.encode()).hexdigest()[:16] + ".wav")
+    # Named after the hits it holds, not only the kit: when the hits change, the path changes, so embed and descriptors
+    # see the audition as new instead of keeping vectors and scores of the old preview.
+    key = "\n".join([item.id, *map(str, item.files)])
+    path = d / (hashlib.sha1(key.encode()).hexdigest()[:16] + ".wav")
     sf.write(str(path), np.concatenate(parts, axis=1).T, sr0, subtype="PCM_16")
     return path
 

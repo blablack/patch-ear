@@ -51,6 +51,12 @@ The owner keeps their `patch-ear.toml` (library paths and choices), `plugins.txt
   Nested kit folders (606 `606/01. Clean Kit`) use the last two path parts. Packs with no Kits folder (Dr Bohm) are not covered. NOT ear-validated
   on drums yet. The whole-kit Drum rows average every hit incl. hats, so they do not characterise a machine: use the role rows.
   `essential_wav_24bit` vanished from the NAS (Nov 2026) and its source was dropped; its drum kits all exist in the full packs.
+- `kit` / `drumkit` types (#7) give the SAME rows as `machine` (`_kit_rows`: whole kit + one row per role, tags `type:kit` / `type:machine-role`,
+  the latter a historical name for any kit's role row). Kits sampled in velocity layers and round robins (Just Add Drums, `..._SNARE_V05_RR2`)
+  are measured on one hit per instrument, the loudest layer, first round robin (`_strongest_takes`), so kits compare like for like. A kit
+  holding a single role (`909-bass-drum-color`: kick variations) is one row in that role's category under the kit's id. Role words also
+  cover `snr`, `floor`/`rack` (toms) and `splash`. Kit previews are named after the kit AND its hits, so a change in the hits gives a new
+  audition path and embed/descriptors redo it (they skip a row whose path is unchanged).
 - `loops` type: every WAV is one row, category Loop, tags `type:loop` + `role:<drums|bass|guitar|melodic|drone|texture|fx|synth|loop>` from folder/file words
   AND the library name (`_loop_role`; "bass drum" counts as drums) plus `folder:<dashed path parts>` tags (`list_categories` hides `folder:` tags for category Loop: there are
   hundreds; they work as `tag=`). Repeated stems get "(parent folder)" in the name. NO tempo/key/bars on purpose: the user syncs loops in Bitwig/Deluge/Bento.
